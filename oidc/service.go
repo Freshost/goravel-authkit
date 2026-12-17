@@ -31,6 +31,19 @@ func newService(c Config, store Store, users UserStore, hasher PasswordHasher) *
 // must not have a secret. Confidential clients supply a high-entropy secret via
 // the host's secret management; only its password hash is stored.
 func (s *Service) RegisterClient(ctx context.Context, client Client, secret string) error {
+	return s.registerClient(ctx, client, secret, false)
+}
+
+// EnsureClient reconciles a built-in native public client at startup.
+// Disabled registrations stay disabled. Adding scopes never expands existing grants.
+func (s *Service) EnsureClient(ctx context.Context, client Client) error {
+	if client.ApplicationType != "native" || client.SecretHash != "" || client.Disabled {
+		return ErrValidation
+	}
+	return s.registerClient(ctx, client, "", true)
+}
+
+func (s *Service) registerClient(ctx context.Context, client Client, secret string, ensure bool) error {
 	if client.ID == "" || len(client.ID) > 200 || strings.TrimSpace(client.Name) == "" || len(client.Name) > 200 {
 		return ErrValidation
 	}
@@ -91,22 +104,55 @@ func (s *Service) RegisterClient(ctx context.Context, client Client, secret stri
 		}
 		client.SecretHash = hash
 	}
-	err := s.store.Transaction(ctx, func(tx Store) error {
+	var createErr error
+	changed := false
+	register := func(tx Store) error {
 		old, err := tx.Client(ctx, client.ID, true)
 		if err != nil {
 			return err
 		}
 		client.Version = 1
 		if old == nil {
-			return tx.CreateClient(ctx, &client)
+			if createErr != nil {
+				return createErr
+			}
+			createErr = tx.CreateClient(ctx, &client)
+			changed = createErr == nil
+			return createErr
 		}
 		client.Version = old.Version + 1
+		if ensure {
+			if old.Disabled {
+				return nil
+			}
+			if old.ApplicationType != "native" || old.AuthMethod != "none" || old.SecretHash != "" {
+				return ErrValidation
+			}
+			if old.AllowRefresh == client.AllowRefresh && old.SkipConsent == client.SkipConsent &&
+				sameSet(old.RedirectURIs, client.RedirectURIs) && sameSet(old.Audience, client.Audience) &&
+				subset(old.Scopes, client.Scopes) {
+				if old.Name == client.Name && subset(client.Scopes, old.Scopes) {
+					return nil
+				}
+				client.Version = old.Version
+			}
+		}
+		changed = true
 		return tx.SaveClient(ctx, &client)
-	})
-	if err == nil {
+	}
+	err := s.store.Transaction(ctx, register)
+	if ensure && createErr != nil {
+		// A missing row cannot be locked. Re-read after a competing insert in a fresh transaction.
+		err = s.store.Transaction(ctx, register)
+	}
+	if err == nil && changed {
 		s.emit(ctx, Event{Action: "oidc.client_registered", ClientID: client.ID})
 	}
 	return err
+}
+
+func sameSet(a, b []string) bool {
+	return subset(a, b) && subset(b, a)
 }
 
 func (s *Service) client(ctx context.Context, id string) (*Client, error) {

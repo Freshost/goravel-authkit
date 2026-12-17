@@ -131,6 +131,14 @@ Programmatic callers can obtain `routes.NewOIDCProvider()` and call
 `provider.Service.RegisterClient(ctx, client, secret)` or `DisableClient`.
 Every update advances the client version and invalidates its previous grants.
 
+For a built-in native public client, call `provider.Service.EnsureClient(ctx, client)`
+at startup with `ApplicationType: "native"` and `AuthMethod: "none"`. Use a dedicated
+client ID. The method creates a missing registration and leaves unchanged or
+disabled registrations alone. Renaming the client or adding scopes preserves
+existing grants. Added scopes require consent unless `SkipConsent` is enabled.
+Removing scopes or changing redirects, audiences, refresh policy or consent
+policy advances the version and invalidates previous grants.
+
 A confidential client can explicitly select `client_secret_post`, or set
 `"require_pkce": false` for compatibility with the original OIDC Core code flow.
 Omitting `require_pkce` requires S256. Public clients cannot disable PKCE. A

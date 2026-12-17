@@ -224,6 +224,64 @@ func testProvider(t *testing.T) (*Provider, Browser, *testUsers) {
 	return p, b, u
 }
 
+func TestEnsureClient(t *testing.T) {
+	ctx := t.Context()
+	p, b, _ := testProvider(t)
+	s := p.Service
+	events := 0
+	s.config.Audit = func(context.Context, Event) { events++ }
+	c := Client{ID: "desktop", Name: "Desktop", ApplicationType: "native", AuthMethod: "none",
+		RedirectURIs: models.StringSlice{"com.example.app:/callback"}, Audience: models.StringSlice{"api"},
+		Scopes: models.StringSlice{"openid", "profile"}}
+	invalid := c
+	invalid.ApplicationType = "web"
+	invalid.RedirectURIs = models.StringSlice{"https://app.example/callback"}
+	require.ErrorIs(t, s.EnsureClient(ctx, invalid), ErrValidation)
+	invalid = c
+	invalid.RedirectURIs = models.StringSlice{"http://app.example/callback"}
+	require.ErrorIs(t, s.EnsureClient(ctx, invalid), ErrValidation)
+
+	ensure := func(version int64) {
+		t.Helper()
+		require.NoError(t, s.EnsureClient(ctx, c))
+		got, err := s.client(ctx, c.ID)
+		require.NoError(t, err)
+		require.Equal(t, version, got.Version)
+		require.Equal(t, c.Name, got.Name)
+		require.ElementsMatch(t, c.Scopes, got.Scopes)
+	}
+	ensure(1)
+	ensure(1)
+	require.Equal(t, 1, events)
+	grant := Connection{ID: "grant", UserID: b.UserID, ClientID: c.ID, ClientVersion: 1, Scopes: c.Scopes, ExpiresAt: s.now().Add(time.Hour)}
+	require.NoError(t, s.store.SaveGrant(ctx, &grant))
+	c.Name = "New name"
+	ensure(1)
+	c.Scopes = models.StringSlice{"profile", "openid", "api:read"}
+	ensure(1)
+	for _, scopes := range []models.StringSlice{grant.Scopes, c.Scopes} {
+		ok, err := s.store.HasConsent(ctx, b.UserID, c.ID, 1, grant.CredentialStamp, grant.TwoFactorStamp, scopes, s.now())
+		require.NoError(t, err)
+		require.Equal(t, !slices.Contains(scopes, "api:read"), ok)
+	}
+	c.Scopes = models.StringSlice{"openid"}
+	ensure(2)
+	c.RedirectURIs = models.StringSlice{"com.example.app:/new"}
+	ensure(3)
+	c.Audience = models.StringSlice{"another-api"}
+	ensure(4)
+	c.AllowRefresh = true
+	ensure(5)
+	c.SkipConsent = true
+	ensure(6)
+	require.NoError(t, s.DisableClient(ctx, c.ID))
+	require.NoError(t, s.EnsureClient(ctx, c))
+	got, err := s.store.Client(ctx, c.ID, false)
+	require.NoError(t, err)
+	require.True(t, got.Disabled)
+	require.Equal(t, int64(7), got.Version)
+}
+
 func request(p *Provider, b Browser, method, path string, form url.Values) *httptest.ResponseRecorder {
 	var body *strings.Reader
 	if form == nil {

@@ -88,6 +88,31 @@ func (s *OIDCTestSuite) TearDownTest() {
 	_, err = q.Table("client_users").Where("id", s.user.ID).Delete(&models.User{})
 	s.NoError(err)
 }
+func (s *OIDCTestSuite) TestConcurrentEnsureClient() {
+	ctx := s.T().Context()
+	_, err := facades.Orm().Query().Exec("DELETE FROM authkit_oidc_clients WHERE issuer = ? AND id = ?", s.provider.Issuer(), s.clientID)
+	s.Require().NoError(err)
+	c := oidc.Client{ID: s.clientID, Name: "Desktop", ApplicationType: "native", AuthMethod: "none",
+		RedirectURIs: models.StringSlice{"com.example.app:/callback"}, Audience: models.StringSlice{"api"},
+		Scopes: models.StringSlice{"openid"}}
+	start := make(chan struct{})
+	results := make(chan error, 8)
+	for range cap(results) {
+		go func() {
+			<-start
+			results <- s.provider.Service.EnsureClient(ctx, c)
+		}()
+	}
+	close(start)
+	for range cap(results) {
+		s.NoError(<-results)
+	}
+	got, err := oidc.NewStore(s.provider.Issuer()).Client(ctx, c.ID, false)
+	s.Require().NoError(err)
+	s.Require().NotNil(got)
+	s.Equal(int64(1), got.Version)
+}
+
 func (s *OIDCTestSuite) login() *http.Cookie {
 	data, _ := json.Marshal(map[string]string{"email": s.user.Email, "password": "password123"})
 	resp, err := s.Http(s.T()).WithHeader("Content-Type", "application/json").Post("/api/client/v1/auth/login", bytes.NewReader(data))
