@@ -10,7 +10,11 @@ import (
 	"github.com/goravel/framework/facades"
 	"github.com/stretchr/testify/suite"
 
+	"github.com/freshost/goravel-authkit/http/middleware"
 	authmodels "github.com/freshost/goravel-authkit/models"
+	"github.com/freshost/goravel-authkit/repositories"
+	authroutes "github.com/freshost/goravel-authkit/routes"
+	frameworkhttp "github.com/goravel/framework/contracts/http"
 
 	"goravel/tests"
 )
@@ -142,4 +146,44 @@ func (s *SessionsTestSuite) TestLoginHistory() {
 	s.Require().NoError(resp.Bind(&entries))
 	s.Require().NotEmpty(entries)
 	s.Equal("auth.login", entries[0]["action"])
+}
+
+// Route only these checks to absent tables. The ordinary routes keep the
+// same session store and prove the failed checks did not revoke the login.
+func unavailableAuthRoutes(users, sessions string) string {
+	opts := authroutes.OptionsFromConfig()
+	opts.Prefix = "/unavailable-" + uuid.NewString()
+	if users != "" {
+		opts.UsersTable = users
+	}
+	if sessions != "" {
+		opts.SessionsTable = sessions
+	}
+	authroutes.Register(facades.Route(), opts)
+	return opts.Prefix + "/auth"
+}
+
+func (s *SessionsTestSuite) TestUnavailableChecksStopAccessAndPreserveLogin() {
+	const missing = "authkit_missing_test_table"
+	cookie := s.login("Session checks")
+	rolePath := "/role-" + uuid.NewString()
+	facades.Route().Middleware(authroutes.Protect("admin")...).
+		Middleware(middleware.RequireRole("admin", repositories.NewUsersWithTable(missing), "admin")).
+		Get(rolePath, func(ctx frameworkhttp.Context) frameworkhttp.Response { return ctx.Response().NoContent() })
+	for _, path := range []string{
+		unavailableAuthRoutes(missing, "") + "/me",
+		unavailableAuthRoutes("", missing) + "/me",
+		rolePath,
+	} {
+		resp, err := s.Http(s.T()).WithCookie(cookie).Get(path)
+		s.Require().NoError(err)
+		resp.AssertStatus(http.StatusServiceUnavailable)
+		body, err := resp.Json()
+		s.Require().NoError(err)
+		s.Equal("authentication_unavailable", body["error"])
+		s.NotContains(body["message"], missing)
+	}
+	recovered, err := s.Http(s.T()).WithCookie(cookie).Get("/api/v1/auth/me")
+	s.Require().NoError(err)
+	recovered.AssertOk()
 }

@@ -287,6 +287,13 @@ concurrent restores. Host route helpers enforce the same termination checks as
 Authkit endpoints. `auth:prune-remember-tokens` covers every configured guard and
 uses the host session lifetime.
 
+A missing or invalid session returns HTTP 401. An authenticated user without
+the required role or scope receives 403. When account, role or active-session
+verification fails because storage is unavailable, the request stops with
+503. The login and any pending second-factor challenge can be retried after
+recovery within their original lifetimes. Browser clients should keep their
+cookies and retry the identity lookup, without replaying state changes.
+
 Logout returns HTTP 503 when the session guard, active-session store or
 persistent login store cannot confirm revocation. Authkit attempts each
 revocation independently. A failed response can mean partial cleanup.

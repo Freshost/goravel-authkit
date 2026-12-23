@@ -8,6 +8,17 @@ While the package is pre-1.0, minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+## [0.11.2] - 2026-12-23
+
+### Fixed
+
+- Stop protected requests with HTTP 503 when account, role or active-session
+  checks are unavailable. A failed check no longer signs users out or lets
+  requests bypass session tracking.
+- Preserve pending two-factor challenges and impersonation state during
+  temporary lookup failures. Distinguish OIDC storage failures from invalid
+  clients and connection IDs.
+
 ## [0.11.1] - 2026-12-23
 
 ### Fixed
@@ -272,7 +283,8 @@ set — in one Goravel app, while a single-domain app keeps working unchanged.
 - Initial release: session-based auth, user management, TOTP two-factor, audit log,
   remember-me, active-session tracking — single guard.
 
-[Unreleased]: https://github.com/Freshost/goravel-authkit/compare/v0.11.1...HEAD
+[Unreleased]: https://github.com/Freshost/goravel-authkit/compare/v0.11.2...HEAD
+[0.11.2]: https://github.com/Freshost/goravel-authkit/releases/tag/v0.11.2
 [0.11.1]: https://github.com/Freshost/goravel-authkit/releases/tag/v0.11.1
 [0.11.0]: https://github.com/Freshost/goravel-authkit/releases/tag/v0.11.0
 [0.10.0]: https://github.com/Freshost/goravel-authkit/releases/tag/v0.10.0

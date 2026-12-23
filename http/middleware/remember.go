@@ -49,7 +49,7 @@ func (middleware *rememberLoginMiddleware) Handle(ctx contractshttp.Context) {
 	// Already authenticated, or no remember cookie: nothing to do.
 	sess := ctx.Request().Session()
 	if sess == nil {
-		_ = ctx.Response().Json(503, contractshttp.Json{"error": "authentication_unavailable"}).Abort()
+		_ = helpers.AuthenticationUnavailable(ctx).Abort()
 		return
 	}
 	auth := facades.Auth(ctx).Guard(guard)
@@ -69,7 +69,7 @@ func (middleware *rememberLoginMiddleware) Handle(ctx contractshttp.Context) {
 		if rotated != "" {
 			helpers.ClearRememberCookie(ctx, rememberCookieName)
 		}
-		_ = ctx.Response().Json(503, contractshttp.Json{"error": "authentication_unavailable"}).Abort()
+		_ = helpers.AuthenticationUnavailable(ctx).Abort()
 	}
 	if errors.Is(err, services.ErrInternal) {
 		unavailable()

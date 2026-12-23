@@ -44,13 +44,13 @@ func (middleware *validateImpersonationSessionMiddleware) Handle(ctx contractsht
 
 	actor, err := actorRepo.FindByID(ctx.Context(), marker.UserID)
 	if err != nil {
-		middleware.unavailable(ctx, err)
+		_ = helpers.AuthenticationUnavailable(ctx).Abort()
 		return
 	}
 	targetID := helpers.AuthUserID(ctx)
 	target, err := targetRepo.FindByID(ctx.Context(), targetID)
 	if err != nil {
-		middleware.unavailable(ctx, err)
+		_ = helpers.AuthenticationUnavailable(ctx).Abort()
 		return
 	}
 	if actor == nil || actor.IsDisabled() || !actor.PasswordChangedAt.Equal(marker.PasswordStamp) || target == nil || target.IsDisabled() {
@@ -62,7 +62,7 @@ func (middleware *validateImpersonationSessionMiddleware) Handle(ctx contractsht
 	targetPrincipal := contracts.Principal{Guard: middleware.targetGuard, UserID: target.ID, Email: target.Email, Role: target.Role}
 	if err := gate.Authorize(ctx.Context(), actorPrincipal, middleware.targetGuard, targetPrincipal); err != nil {
 		if errors.Is(err, services.ErrInternal) {
-			middleware.unavailable(ctx, err)
+			_ = helpers.AuthenticationUnavailable(ctx).Abort()
 			return
 		}
 		middleware.revoke(ctx)
@@ -83,13 +83,6 @@ func (middleware *validateImpersonationSessionMiddleware) revoke(ctx contractsht
 	}
 	_ = ctx.Response().Json(nethttp.StatusForbidden, contractshttp.Json{
 		"error": "impersonation_revoked", "message": "Impersonation is no longer authorized",
-	}).Abort()
-}
-
-func (middleware *validateImpersonationSessionMiddleware) unavailable(ctx contractshttp.Context, err error) {
-	facades.Log().Errorf("impersonation validation: %v", err)
-	_ = ctx.Response().Json(nethttp.StatusServiceUnavailable, contractshttp.Json{
-		"error": "authentication_unavailable", "message": "Authentication service unavailable",
 	}).Abort()
 }
 

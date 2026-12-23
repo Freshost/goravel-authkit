@@ -66,6 +66,9 @@ func (c *TwoFactorController) Challenge(ctx contractshttp.Context) contractshttp
 	rawProof, _ := sess.Get(helpers.PendingAuthenticationKey(c.guard)).(string)
 	_ = json.Unmarshal([]byte(rawProof), &pending)
 	user, err := c.auth.PendingLogin(ctx.Context(), id, pending.PasswordStamp, pending.TwoFactorStamp, pending.ExpiresAt)
+	if err != nil && !errors.Is(err, services.ErrUnauthorized) {
+		return helpers.AuthenticationUnavailable(ctx)
+	}
 	if err != nil {
 		sess.Forget(helpers.TwoFactorUserIDKey(c.guard))
 		sess.Forget(helpers.PendingAuthenticationKey(c.guard))
@@ -83,7 +86,9 @@ func (c *TwoFactorController) Challenge(ctx contractshttp.Context) contractshttp
 		return c.badRequest(ctx, "A code or recoveryCode is required")
 	}
 	if err != nil {
-		facades.Log().Errorf("2fa challenge: %v", err)
+		if errors.Is(err, services.ErrInternal) {
+			return helpers.AuthenticationUnavailable(ctx)
+		}
 		return c.mapError(ctx, err)
 	}
 	if !ok {
@@ -149,11 +154,17 @@ func (c *TwoFactorController) Disable(ctx contractshttp.Context) contractshttp.R
 		return c.badRequest(ctx, "Invalid request body")
 	}
 	user, err := c.users.GetByID(ctx.Context(), id)
+	if errors.Is(err, services.ErrInternal) {
+		return helpers.AuthenticationUnavailable(ctx)
+	}
 	if err != nil {
 		return c.mapError(ctx, err)
 	}
 	// Re-auth: confirm the account password before removing 2FA.
 	if _, err := c.auth.Authenticate(ctx.Context(), user.Email, req.Password); err != nil {
+		if !errors.Is(err, services.ErrInvalidCredentials) {
+			return helpers.AuthenticationUnavailable(ctx)
+		}
 		return c.unauthorized(ctx, "Password confirmation failed")
 	}
 

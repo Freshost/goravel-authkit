@@ -158,3 +158,11 @@ func RegenerateAndPersistSession(ctx contractshttp.Context) error {
 	})
 	return nil
 }
+
+// AuthenticationUnavailable reports a failed identity or permission check
+// without exposing the underlying storage error or invalidating the session.
+func AuthenticationUnavailable(ctx contractshttp.Context) contractshttp.AbortableResponse {
+	return ctx.Response().Json(http.StatusServiceUnavailable, contractshttp.Json{
+		"error": "authentication_unavailable", "message": "Authentication service unavailable",
+	})
+}

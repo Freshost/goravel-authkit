@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	contractshttp "github.com/goravel/framework/contracts/http"
-	"github.com/goravel/framework/facades"
 
 	"github.com/freshost/goravel-authkit/helpers"
 	"github.com/freshost/goravel-authkit/repositories"
@@ -44,18 +43,12 @@ func (middleware *bearerAuthenticatedMiddleware) Handle(ctx contractshttp.Contex
 			abortBearer(ctx, nethttp.StatusUnauthorized, "invalid_token", "A valid bearer token is required", "")
 			return
 		}
-		facades.Log().Errorf("authkit api token authentication: %v", err)
-		_ = ctx.Response().Json(nethttp.StatusServiceUnavailable, contractshttp.Json{
-			"error": "authentication_unavailable", "message": "Authentication service unavailable",
-		}).Abort()
+		_ = helpers.AuthenticationUnavailable(ctx).Abort()
 		return
 	}
 	user, err := middleware.users.FindByID(ctx.Context(), token.UserID)
 	if err != nil {
-		facades.Log().Errorf("authkit api token user lookup: %v", err)
-		_ = ctx.Response().Json(nethttp.StatusServiceUnavailable, contractshttp.Json{
-			"error": "authentication_unavailable", "message": "Authentication service unavailable",
-		}).Abort()
+		_ = helpers.AuthenticationUnavailable(ctx).Abort()
 		return
 	}
 	if user == nil || user.IsDisabled() {

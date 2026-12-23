@@ -68,6 +68,9 @@ func (c *AuthController) Login(ctx contractshttp.Context) contractshttp.Response
 	}
 
 	user, err := c.auth.Authenticate(ctx.Context(), req.Email, req.Password)
+	if errors.Is(err, services.ErrInternal) {
+		return helpers.AuthenticationUnavailable(ctx)
+	}
 	if err != nil {
 		c.writeAuditAttempt(ctx, req.Email, "auth.login_failed")
 		return c.mapServiceError(ctx, err)
@@ -157,7 +160,7 @@ func completeLogin(ctx contractshttp.Context, guard, rememberCookieName string, 
 				_ = facades.Auth(ctx).Guard(guard).Logout()
 				helpers.ClearAuthentication(ctx, guard)
 				helpers.ClearRememberCookie(ctx, rememberCookieName)
-				return ctx.Response().Json(http.StatusServiceUnavailable, responses.ErrorResponse{Error: "authentication_unavailable", Message: "Authentication service unavailable"})
+				return helpers.AuthenticationUnavailable(ctx)
 			}
 		}
 	}
@@ -209,6 +212,9 @@ func (c *AuthController) Logout(ctx contractshttp.Context) contractshttp.Respons
 // Me returns the currently authenticated user. Handles GET {prefix}/auth/me.
 func (c *AuthController) Me(ctx contractshttp.Context) contractshttp.Response {
 	user, err := c.auth.Me(ctx.Context(), helpers.AuthUserID(ctx))
+	if err != nil && !errors.Is(err, services.ErrUnauthorized) {
+		return helpers.AuthenticationUnavailable(ctx)
+	}
 	if err != nil {
 		return ctx.Response().Json(http.StatusUnauthorized, responses.ErrorResponse{
 			Error: "unauthorized", Message: "Authentication required",

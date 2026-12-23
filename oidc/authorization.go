@@ -21,6 +21,11 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	client, err := p.storage.GetClientByClientID(r.Context(), req.ClientID)
+	if failure, ok := err.(*protocol.Error); ok && failure.ErrorType == protocol.ErrServerError().ErrorType {
+		// The callback cannot be trusted until the client has been loaded.
+		http.Error(w, "Authorization service unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	if err != nil || !registeredRedirect(client.RedirectURIs(), req.RedirectURI, client.ApplicationType() == op.ApplicationTypeNative) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusBadRequest)

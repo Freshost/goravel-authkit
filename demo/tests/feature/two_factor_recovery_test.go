@@ -161,6 +161,13 @@ func (s *TwoFactorRecoveryTestSuite) TestConsumeRecoveryCodeDecrements() {
 
 	// Complete the challenge with a single recovery code.
 	chBody := `{"recoveryCode":"` + codes[0] + `"}`
+	unavailable := unavailableAuthRoutes("authkit_missing_test_table", "")
+	failed, err := s.Http(t).WithCookie(pending).WithHeader("Content-Type", "application/json").
+		Post(unavailable+"/two-factor-challenge", bytes.NewBufferString(chBody))
+	s.Require().NoError(err)
+	failed.AssertStatus(http.StatusServiceUnavailable)
+
+	// A temporary failure must not consume the pending challenge.
 	chResp, err := s.Http(t).WithCookie(pending).WithHeader("Content-Type", "application/json").
 		Post("/api/v1/auth/two-factor-challenge", bytes.NewBufferString(chBody))
 	s.Require().NoError(err)

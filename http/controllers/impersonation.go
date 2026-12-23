@@ -48,8 +48,11 @@ func (c *ImpersonationController) Start(ctx contractshttp.Context) contractshttp
 		return c.unauthorized(ctx)
 	}
 	actor, err := c.repo(c.guard).FindByID(stdctx, actorID)
+	if err != nil {
+		return helpers.AuthenticationUnavailable(ctx)
+	}
 	sess := ctx.Request().Session()
-	if err != nil || actor == nil || sess == nil || sess.Get(helpers.PasswordChangedAtKey(c.guard)) != middleware.FormatPasswordTimestamp(actor.PasswordChangedAt) {
+	if actor == nil || actor.IsDisabled() || sess == nil || sess.Get(helpers.PasswordChangedAtKey(c.guard)) != middleware.FormatPasswordTimestamp(actor.PasswordChangedAt) {
 		return c.unauthorized(ctx)
 	}
 
@@ -80,7 +83,7 @@ func (c *ImpersonationController) Start(ctx contractshttp.Context) contractshttp
 
 	target, err := c.repo(targetGuard).FindByID(stdctx, targetID)
 	if err != nil {
-		return c.internal(ctx)
+		return helpers.AuthenticationUnavailable(ctx)
 	}
 	if target == nil {
 		return ctx.Response().Json(http.StatusNotFound, responses.ErrorResponse{
@@ -136,7 +139,10 @@ func (c *ImpersonationController) Stop(ctx contractshttp.Context) contractshttp.
 	if marker.SameGuard {
 		// Restore the original actor as this guard's user.
 		actor, err := c.repo(marker.Guard).FindByID(stdctx, marker.UserID)
-		if err == nil && actor != nil && !actor.IsDisabled() && actor.PasswordChangedAt.Equal(marker.PasswordStamp) {
+		if err != nil {
+			return helpers.AuthenticationUnavailable(ctx)
+		}
+		if actor != nil && !actor.IsDisabled() && actor.PasswordChangedAt.Equal(marker.PasswordStamp) {
 			if _, err := facades.Auth(ctx).Guard(c.guard).Login(actor); err != nil {
 				facades.Log().Errorf("impersonate stop: restore session: %v", err)
 				return c.internal(ctx)
@@ -174,8 +180,7 @@ func (c *ImpersonationController) mapGateError(ctx contractshttp.Context, err er
 			Error: "forbidden", Message: "You are not allowed to impersonate this user",
 		})
 	}
-	facades.Log().Errorf("impersonate authorize: %v", err)
-	return c.internal(ctx)
+	return helpers.AuthenticationUnavailable(ctx)
 }
 
 func (c *ImpersonationController) writeAudit(ctx contractshttp.Context, actorID, targetID uuid.UUID, targetGuard, action string) {

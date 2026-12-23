@@ -56,7 +56,11 @@ func (middleware *authenticatedMiddleware) Handle(ctx contractshttp.Context) {
 		return
 	}
 	user, err := users.FindByID(ctx.Context(), id)
-	if err != nil || user == nil {
+	if err != nil {
+		_ = helpers.AuthenticationUnavailable(ctx).Abort()
+		return
+	}
+	if user == nil {
 		abortUnauthorized(ctx, "unauthorized", "Authentication required")
 		return
 	}
@@ -115,7 +119,11 @@ func (middleware *requireRoleMiddleware) Handle(ctx contractshttp.Context) {
 		return
 	}
 	user, err := users.FindByID(ctx.Context(), id)
-	if err != nil || user == nil {
+	if err != nil {
+		_ = helpers.AuthenticationUnavailable(ctx).Abort()
+		return
+	}
+	if user == nil {
 		abortUnauthorized(ctx, "unauthorized", "Authentication required")
 		return
 	}

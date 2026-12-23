@@ -2,6 +2,7 @@ package routes
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -167,7 +168,13 @@ func RegisterOIDC(router route.Router) {
 		})
 		r.Delete("/{id}", func(ctx contractshttp.Context) contractshttp.Response {
 			if err := p.Service.RevokeConnection(ctx.Context(), helpers.AuthUserID(ctx), ctx.Request().Route("id")); err != nil {
-				return ctx.Response().Json(400, contractshttp.Json{"error": "invalid_connection"})
+				if errors.Is(err, oidc.ErrInvalidGrant) {
+					return ctx.Response().Json(400, contractshttp.Json{"error": "invalid_connection"})
+				}
+				if errors.Is(err, oidc.ErrForbidden) {
+					return ctx.Response().Json(403, contractshttp.Json{"error": "forbidden"})
+				}
+				return ctx.Response().Json(503, contractshttp.Json{"error": "temporarily_unavailable"})
 			}
 			return ctx.Response().Json(200, contractshttp.Json{"revoked": true})
 		})

@@ -352,6 +352,22 @@ func tokens(t *testing.T, w *httptest.ResponseRecorder) tokenResponse {
 	return v
 }
 
+type unavailableClientStore struct{ Store }
+
+func (unavailableClientStore) Client(context.Context, string, bool) (*Client, error) {
+	return nil, errors.New("private storage failure")
+}
+
+func TestAuthorizeDoesNotRedirectOnClientLookupFailure(t *testing.T) {
+	p, browser, _ := testProvider(t)
+	p.Service.store = unavailableClientStore{p.Service.store}
+	params := url.Values{"client_id": {"public"}, "redirect_uri": {"https://app.example/callback"}, "response_type": {"code"}, "scope": {"openid"}}
+	response := request(p, browser, http.MethodGet, "/authorize?"+params.Encode(), nil)
+	require.Equal(t, http.StatusServiceUnavailable, response.Code)
+	require.Empty(t, response.Header().Get("Location"))
+	require.NotContains(t, response.Body.String(), "private storage failure")
+}
+
 func TestCodeFlowDiscoveryAndClaims(t *testing.T) {
 	p, b, u := testProvider(t)
 	code, verifier := authorizeCode(t, p, b, nil)
