@@ -173,39 +173,35 @@ func completeLogin(ctx contractshttp.Context, guard, rememberCookieName string, 
 	return ctx.Response().Json(http.StatusOK, responses.NewUserResponse(user))
 }
 
-// Logout invalidates the current session and clears the session cookie. Handles
-// POST {prefix}/auth/logout.
+// Logout revokes the current guard's credentials without clearing other guards.
 func (c *AuthController) Logout(ctx contractshttp.Context) contractshttp.Response {
-	helpers.ClearAuthentication(ctx, c.guard)
-	// Best-effort load of the current user (for the audit row) from the instance's
-	// table; the id was injected by Authenticated.
 	user, _ := c.auth.Me(ctx.Context(), helpers.AuthUserID(ctx))
-
-	// Capture this session's tracking token before logout, to drop its row.
 	trackingToken := helpers.SessionTrackingToken(ctx, c.guard)
-
-	if err := facades.Auth(ctx).Guard(c.guard).Logout(); err != nil {
-		facades.Log().Errorf("auth: logout: %v", err)
+	sess := ctx.Request().Session()
+	failed := sess == nil
+	if sess != nil {
+		helpers.ClearAuthentication(ctx, c.guard)
+		helpers.ClearImpersonator(ctx, c.guard)
+		sess.Forget(helpers.PasswordChangedAtKey(c.guard), helpers.SessionTrackingTokenKey(c.guard))
+		// The native session guard synchronously destroys the old ID.
+		failed = facades.Auth(ctx).Guard(c.guard).Logout() != nil
 	}
-	if sess := ctx.Request().Session(); sess != nil {
-		sess.Forget(helpers.PasswordChangedAtKey(c.guard))
-		sess.Forget(helpers.SessionTrackingTokenKey(c.guard))
+	// Attempt each revocation independently even if another store failed.
+	if c.sessions != nil && c.sessions.Forget(ctx.Context(), trackingToken) != nil {
+		failed = true
 	}
-	if c.sessions != nil {
-		if err := c.sessions.Forget(ctx.Context(), trackingToken); err != nil {
-			facades.Log().Errorf("auth: forget session: %v", err)
-		}
-	}
-	// Drop the persistent remember token (this device) so it can't re-login.
 	if c.remember != nil {
-		if cookie := helpers.ReadRememberCookie(ctx, c.rememberCookieName); cookie != "" {
-			if err := c.remember.Revoke(ctx.Context(), cookie); err != nil {
-				facades.Log().Errorf("auth: revoke remember token: %v", err)
-			}
+		cookie := helpers.ReadRememberCookie(ctx, c.rememberCookieName)
+		if cookie != "" && c.remember.Revoke(ctx.Context(), cookie) != nil {
+			failed = true
 		}
 		helpers.ClearRememberCookie(ctx, c.rememberCookieName)
 	}
-
+	if failed {
+		return ctx.Response().Json(http.StatusServiceUnavailable, responses.ErrorResponse{
+			Error: "authentication_unavailable", Message: "Sign-out could not be confirmed",
+		})
+	}
 	c.writeAudit(ctx, user, "auth.logout")
 	return ctx.Response().Json(http.StatusOK, responses.MessageResponse{Message: "logged out"})
 }

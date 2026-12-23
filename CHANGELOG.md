@@ -8,6 +8,14 @@ While the package is pre-1.0, minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-23
+
+### Fixed
+
+- Logout returns HTTP 503 if credential revocation cannot be confirmed.
+- Remember-cookie restoration checks persistence before authenticated handlers
+  run. Failed restoration after token rotation may require interactive sign-in.
+
 ## [0.11.0] - 2026-12-17
 
 ### Added
@@ -264,7 +272,8 @@ set — in one Goravel app, while a single-domain app keeps working unchanged.
 - Initial release: session-based auth, user management, TOTP two-factor, audit log,
   remember-me, active-session tracking — single guard.
 
-[Unreleased]: https://github.com/Freshost/goravel-authkit/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/Freshost/goravel-authkit/compare/v0.11.1...HEAD
+[0.11.1]: https://github.com/Freshost/goravel-authkit/releases/tag/v0.11.1
 [0.11.0]: https://github.com/Freshost/goravel-authkit/releases/tag/v0.11.0
 [0.10.0]: https://github.com/Freshost/goravel-authkit/releases/tag/v0.10.0
 [0.9.0]: https://github.com/Freshost/goravel-authkit/releases/tag/v0.9.0

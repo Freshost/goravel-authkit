@@ -47,7 +47,13 @@ func (middleware *rememberLoginMiddleware) Handle(ctx contractshttp.Context) {
 	audit := middleware.audit
 	sessions := middleware.sessions
 	// Already authenticated, or no remember cookie: nothing to do.
-	if facades.Auth(ctx).Guard(guard).Check() {
+	sess := ctx.Request().Session()
+	if sess == nil {
+		_ = ctx.Response().Json(503, contractshttp.Json{"error": "authentication_unavailable"}).Abort()
+		return
+	}
+	auth := facades.Auth(ctx).Guard(guard)
+	if auth.Check() {
 		ctx.Request().Next()
 		return
 	}
@@ -58,8 +64,15 @@ func (middleware *rememberLoginMiddleware) Handle(ctx contractshttp.Context) {
 	}
 
 	credential, rotated, err := remember.ResolveVerified(ctx.Context(), cookie)
-	if errors.Is(err, services.ErrInternal) {
+	unavailable := func() {
+		// A superseded validator would trigger replay detection after the grace window.
+		if rotated != "" {
+			helpers.ClearRememberCookie(ctx, rememberCookieName)
+		}
 		_ = ctx.Response().Json(503, contractshttp.Json{"error": "authentication_unavailable"}).Abort()
+	}
+	if errors.Is(err, services.ErrInternal) {
+		unavailable()
 		return
 	}
 	if err != nil {
@@ -75,7 +88,7 @@ func (middleware *rememberLoginMiddleware) Handle(ctx contractshttp.Context) {
 	userID := credential.UserID
 	user, err := users.FindByID(ctx.Context(), userID)
 	if err != nil {
-		_ = ctx.Response().Json(503, contractshttp.Json{"error": "authentication_unavailable"}).Abort()
+		unavailable()
 		return
 	}
 	if user == nil || user.IsDisabled() || !credential.CredentialStamp.Equal(user.PasswordChangedAt) {
@@ -85,39 +98,44 @@ func (middleware *rememberLoginMiddleware) Handle(ctx contractshttp.Context) {
 		return
 	}
 
-	if _, err := facades.Auth(ctx).Guard(guard).LoginUsingID(userID.String()); err != nil {
-		facades.Log().Errorf("remember: establish session: %v", err)
-		helpers.ClearRememberCookie(ctx, rememberCookieName)
-		ctx.Request().Next()
+	// LoginUsingID destroys the old session ID and stages a new cookie.
+	headers := ctx.Response().Writer().Header()
+	previous := headers.Values("Set-Cookie")
+	if _, err := auth.LoginUsingID(userID.String()); err != nil {
+		unavailable()
 		return
 	}
-
-	if sess := ctx.Request().Session(); sess != nil {
-		sess.Put(helpers.PasswordChangedAtKey(guard), FormatPasswordTimestamp(user.PasswordChangedAt))
+	rollback := func() {
+		sess.Forget(helpers.PasswordChangedAtKey(guard), helpers.SessionTrackingTokenKey(guard))
+		_ = auth.Logout()
+		headers["Set-Cookie"] = previous
+		unavailable()
 	}
+
+	sess.Put(helpers.PasswordChangedAtKey(guard), FormatPasswordTimestamp(user.PasswordChangedAt))
 	// A rotated remember credential does not prove a fresh interactive login.
 	helpers.ClearAuthentication(ctx, guard)
-	if err := helpers.RegenerateAndPersistSession(ctx); err != nil {
-		facades.Log().Errorf("remember: regenerate session: %v", err)
-	}
-	// Track the freshly re-established session so it shows in the active list.
-	// Keyed by a stable per-guard token (not the rotating session id).
 	if sessions != nil {
-		if sess := ctx.Request().Session(); sess != nil {
-			if old := helpers.SessionTrackingToken(ctx, guard); old != "" && old != credential.SessionID {
-				_ = sessions.Forget(ctx.Context(), old)
-			}
-			token := credential.SessionID
-			sess.Put(helpers.SessionTrackingTokenKey(guard), token)
-			if err := sessions.Track(ctx.Context(), token, user.ID, ctx.Request().Ip(), ctx.Request().Header("User-Agent", ""), credential.Selector); err != nil {
-				facades.Log().Errorf("remember: track session: %v", err)
-				_ = facades.Auth(ctx).Guard(guard).Logout()
-				helpers.ClearRememberCookie(ctx, rememberCookieName)
-				_ = ctx.Response().Json(503, contractshttp.Json{"error": "authentication_unavailable"}).Abort()
+		if old := helpers.SessionTrackingToken(ctx, guard); old != "" && old != credential.SessionID {
+			if err := sessions.Forget(ctx.Context(), old); err != nil {
+				rollback()
 				return
 			}
 		}
+		sess.Put(helpers.SessionTrackingTokenKey(guard), credential.SessionID)
+		if err := sessions.Track(ctx.Context(), credential.SessionID, user.ID, ctx.Request().Ip(), ctx.Request().Header("User-Agent", ""), credential.Selector); err != nil {
+			rollback()
+			return
+		}
 	}
+	// Save ages flash data. Keep it available to the handler and leave the
+	// normal end-of-request save in place for any subsequent mutations.
+	sess.Reflash()
+	if err := sess.Save(); err != nil {
+		rollback()
+		return
+	}
+
 	// Resolve returns an empty value when a concurrent request already rotated
 	// the cookie — in that case leave the existing cookie untouched.
 	if rotated != "" {

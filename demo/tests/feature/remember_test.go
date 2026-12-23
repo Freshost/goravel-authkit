@@ -3,8 +3,13 @@ package feature
 import (
 	"bytes"
 	"context"
+	"errors"
 	"github.com/freshost/goravel-authkit/repositories"
+	authroutes "github.com/freshost/goravel-authkit/routes"
 	"github.com/freshost/goravel-authkit/services"
+	frameworkhttp "github.com/goravel/framework/contracts/http"
+	"github.com/goravel/framework/contracts/session"
+	sessionmiddleware "github.com/goravel/framework/session/middleware"
 	"net/http"
 	"testing"
 	"time"
@@ -147,4 +152,80 @@ func (s *RememberTestSuite) TestRememberCannotBorrowPasswordResetEpoch() {
 	response, err := s.Http(s.T()).WithCookie(&http.Cookie{Name: "authkit_remember", Value: value}).Get("/api/v1/auth/me")
 	s.Require().NoError(err)
 	response.AssertUnauthorized()
+}
+
+func (s *RememberTestSuite) restoredCookies() (*http.Cookie, *http.Cookie) {
+	restored, err := s.Http(s.T()).WithCookie(s.loginRemember()).Get("/api/v1/auth/me")
+	s.Require().NoError(err)
+	restored.AssertOk()
+	current := cookieNamed(restored, "authkit_demo_session")
+	remember := cookieNamed(restored, "authkit_remember")
+	s.Require().NotNil(current)
+	s.Require().NotNil(remember)
+	return current, remember
+}
+
+func (s *RememberTestSuite) TestLogoutRevokesRestoredSessionAndCookie() {
+	current, remember := s.restoredCookies()
+	cookies := []*http.Cookie{current, remember}
+	logout, err := s.Http(s.T()).WithCookies(cookies).Post("/api/v1/auth/logout", bytes.NewReader(nil))
+	s.Require().NoError(err)
+	logout.AssertOk()
+	expired := cookieNamed(logout, "authkit_remember")
+	s.Require().NotNil(expired)
+	s.Less(expired.MaxAge, 0)
+	for _, cookie := range cookies {
+		replay, err := s.Http(s.T()).WithCookie(cookie).Get("/api/v1/auth/me")
+		s.Require().NoError(err)
+		replay.AssertUnauthorized()
+	}
+}
+
+// Inject a failure after the normal session read, for this request only.
+type sessionOutage struct {
+	session.Driver
+	destroy bool
+}
+
+func (f sessionOutage) Signature() string { return "test.session-outage" }
+func (f sessionOutage) Handle(ctx frameworkhttp.Context) {
+	ctx.Request().Session().SetDriver(f)
+	ctx.Request().Next()
+}
+func (f sessionOutage) Destroy(string) error {
+	if f.destroy {
+		return errors.New("destroy unavailable")
+	}
+	return nil
+}
+func (sessionOutage) Write(string, string) error { return errors.New("write unavailable") }
+
+func outageRoutes(destroy bool) string {
+	opts := authroutes.OptionsFromConfig()
+	opts.Prefix = "/outage-" + uuid.NewString()
+	opts.RememberCookieName = "authkit_remember"
+	router := facades.Route().Middleware(sessionmiddleware.StartSession(), sessionOutage{destroy: destroy})
+	authroutes.Register(router, opts)
+	return opts.Prefix + "/auth"
+}
+
+func (s *RememberTestSuite) TestRestoreFailureStopsBeforeHandler() {
+	path := outageRoutes(false)
+	response, err := s.Http(s.T()).WithCookie(s.loginRemember()).Get(path + "/me")
+	s.Require().NoError(err)
+	response.AssertStatus(http.StatusServiceUnavailable)
+	expired := cookieNamed(response, "authkit_remember")
+	s.Require().NotNil(expired)
+	s.Less(expired.MaxAge, 0)
+}
+
+func (s *RememberTestSuite) TestLogoutFailureStillRevokesRememberCredential() {
+	current, remember := s.restoredCookies()
+	path := outageRoutes(true)
+	response, err := s.Http(s.T()).WithCookies([]*http.Cookie{current, remember}).Post(path+"/logout", bytes.NewReader(nil))
+	s.Require().NoError(err)
+	response.AssertStatus(http.StatusServiceUnavailable)
+	replay, err := s.Http(s.T()).WithCookie(remember).Get("/api/v1/auth/me")
+	s.Require().NoError(err)
+	replay.AssertUnauthorized()
 }

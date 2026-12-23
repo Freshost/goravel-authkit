@@ -287,6 +287,17 @@ concurrent restores. Host route helpers enforce the same termination checks as
 Authkit endpoints. `auth:prune-remember-tokens` covers every configured guard and
 uses the host session lifetime.
 
+Logout returns HTTP 503 when the session guard, active-session store or
+persistent login store cannot confirm revocation. Authkit attempts each
+revocation independently. A failed response can mean partial cleanup.
+Do not treat it as confirmation that all credentials are invalid.
+
+Remember-cookie restoration saves the session before invoking the next handler.
+If persistence fails, Authkit returns HTTP 503 and withholds the authenticated
+session cookie. After validator rotation it expires the obsolete remember cookie,
+so the browser may require interactive sign-in. Keep the end-of-request save
+enabled for changes made by downstream handlers.
+
 Custom repository implementations must implement `APITokensRepository.CreateWithinLimit`
 and `oidc.Store.HasConsent`. Manual custom-table session/token repository callers
 must pass the matching remember/users table as the optional second constructor
